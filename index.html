@@ -1,0 +1,201 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Klassen-Manager</title>
+    <!-- Supabase für sicheren Login & Datenbank -->
+    <script src="https://jsdelivr.net"></script>
+    <style>
+        :root { --bg: #0f172a; --card: #1e293b; --accent: #38bdf8; --text: #f8fafc; --muted: #94a3b8; }
+        body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
+        .container { max-width: 500px; width: 100%; display: flex; flex-direction: column; gap: 16px; }
+        .card { background: var(--card); padding: 20px; border-radius: 16px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); }
+        h1, h2 { margin: 0 0 10px 0; font-size: 1.2rem; color: var(--muted); }
+        .big-timer { font-size: 2.8rem; font-weight: bold; color: var(--accent); font-variant-numeric: tabular-nums; }
+        .info-box { background: rgba(56, 189, 248, 0.1); border-left: 4px solid var(--accent); padding: 12px; border-radius: 8px; }
+        input, button { width: 100%; padding: 12px; margin-top: 8px; border-radius: 8px; border: none; font-size: 1rem; box-sizing: border-box; }
+        input { background: #0f172a; color: white; border: 1px solid #334155; }
+        button { background: var(--accent); color: #0f172a; font-weight: bold; cursor: pointer; }
+        button.secondary { background: #334155; color: white; }
+        .hidden { display: none; }
+    </style>
+</head>
+<body>
+
+<div class="container">
+    <!-- 1. LIVE COUNTDOWN -->
+    <div class="card">
+        <h2 id="status-label">Lade Zeit...</h2>
+        <div class="big-timer" id="countdown">--:--:--</div>
+        <p id="next-subject" style="margin: 8px 0 0 0; color: var(--muted);"></p>
+    </div>
+
+    <!-- 2. AKTUELLE KLASSEN-INFOS (aus Datenbank) -->
+    <div class="card">
+        <h2>📢 Aktuelle Infos & Vertretung</h2>
+        <div class="info-box" id="class-news">Keine besonderen Infos für heute.</div>
+    </div>
+
+    <!-- 3. ADMIN BEREICH -->
+    <div class="card">
+        <h2>🔒 Admin-Bereich</h2>
+        
+        <!-- Login-Formular -->
+        <div id="login-box">
+            <input type="email" id="admin-email" placeholder="Admin E-Mail">
+            <input type="password" id="admin-pass" placeholder="Passwort">
+            <button onclick="loginAdmin()">Einloggen</button>
+            <p id="login-error" style="color: #f87171; font-size: 0.9rem;"></p>
+        </div>
+
+        <!-- Eingeloggtes Menü (erst sichtbar nach echtem Login) -->
+        <div id="admin-panel" class="hidden">
+            <p style="color: #4ade80; margin-top: 0;">✅ Sicher als Admin eingeloggt</p>
+            <input type="text" id="news-input" placeholder="Neue Info / Vertretung eintragen...">
+            <button onclick="saveNews()">Für alle speichern</button>
+            <button class="secondary" onclick="logoutAdmin()">Ausloggen</button>
+        </div>
+    </div>
+</div>
+
+<script>
+    // ==========================================
+    // 1. EURE SCHULZEITEN (Hier anpassen!)
+    // ==========================================
+    // Tage: 1 = Montag, 2 = Dienstag, ..., 5 = Freitag
+    const schedule = {
+        1: [ // Montag
+            { start: "08:00", end: "08:45", name: "Mathe (Raum 204)" },
+            { start: "08:45", end: "09:30", name: "Deutsch (Raum 204)" },
+            // 09:30 - 09:50 ist automatisch Pause!
+            { start: "09:50", end: "10:35", name: "Englisch (Raum 102)" },
+            { start: "10:35", end: "11:20", name: "Biologie (Bio-Saal)" }
+        ],
+        2: [ // Dienstag
+            { start: "08:00", end: "09:30", name: "Sport (Turnhalle)" },
+            { start: "09:50", end: "11:20", name: "Geschichte (Raum 204)" }
+        ]
+        // Du kannst hier einfach 3 (Mittwoch), 4 (Donnerstag) und 5 (Freitag) ergänzen!
+    };
+
+    // ==========================================
+    // 2. SUPABASE VERBINDUNG (Für sicheren Login)
+    // ==========================================
+    const SUPABASE_URL = "DEINE_SUPABASE_URL_HIER_EINFUEGEN";
+    const SUPABASE_KEY = "DEIN_SUPABASE_ANON_KEY_HIER_EINFUEGEN";
+    let supabaseClient = null;
+
+    if (SUPABASE_URL.startsWith("http")) {
+        supabaseClient = supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        loadNews();
+        checkSession();
+    }
+
+    // ==========================================
+    // 3. COUNTDOWN LOGIK
+    // ==========================================
+    function timeToSeconds(timeStr) {
+        const [h, m] = timeStr.split(":").map(Number);
+        return h * 3600 + m * 60;
+    }
+
+    function formatSeconds(sec) {
+        const h = Math.floor(sec / 3600).toString().padStart(2, '0');
+        const m = Math.floor((sec % 3600) / 60).toString().padStart(2, '0');
+        const s = (sec % 60).toString().padStart(2, '0');
+        return `${h}:${m}:${s}`;
+    }
+
+    function updateTimer() {
+        const now = new Date();
+        const day = now.getDay(); // 0 = So, 1 = Mo ...
+        const currentSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+        const todayLessons = schedule[day] || [];
+
+        const statusEl = document.getElementById("status-label");
+        const timerEl = document.getElementById("countdown");
+        const nextEl = document.getElementById("next-subject");
+
+        for (let i = 0; i < todayLessons.length; i++) {
+            const lesson = todayLessons[i];
+            const startSec = timeToSeconds(lesson.start);
+            const endSec = timeToSeconds(lesson.end);
+
+            // Fall A: Vor der Stunde (Morgens oder gerade Pause!)
+            if (currentSec < startSec) {
+                statusEl.innerText = i === 0 ? "⏳ Bis Schulbeginn" : "☕ PAUSE! Nächste Stunde in:";
+                timerEl.innerText = formatSeconds(startSec - currentSec);
+                nextEl.innerText = "Danach: " + lesson.name;
+                return;
+            }
+            // Fall B: Gerade im Unterricht
+            if (currentSec >= startSec && currentSec < endSec) {
+                const isLast = i === todayLessons.length - 1;
+                statusEl.innerText = isLast ? "🏁 Bis Schulschluss" : "📚 Bis zur Pause";
+                timerEl.innerText = formatSeconds(endSec - currentSec);
+                nextEl.innerText = "Aktuell: " + lesson.name + (isLast ? "" : " | Danach: " + todayLessons[i+1].name);
+                return;
+            }
+        }
+
+        // Fall C: Wochenende oder schon aus
+        statusEl.innerText = "🎉 Feierabend / Wochenende!";
+        timerEl.innerText = "00:00:00";
+        nextEl.innerText = "Kein Unterricht mehr heute.";
+    }
+
+    setInterval(updateTimer, 1000);
+    updateTimer();
+
+    // ==========================================
+    // 4. ADMIN LOGIN & DATENBANK FUNKTIONEN
+    // ==========================================
+    async function checkSession() {
+        const { data: { session } } = await supabaseClient.auth.getSession();
+        if (session) showAdminPanel();
+    }
+
+    async function loginAdmin() {
+        if (!supabaseClient) return alert("Bitte erst Supabase URL & Key im Code eintragen!");
+        const email = document.getElementById("admin-email").value;
+        const password = document.getElementById("admin-pass").value;
+
+        const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+        if (error) {
+            document.getElementById("login-error").innerText = "Falscher Login: " + error.message;
+        } else {
+            showAdminPanel();
+        }
+    }
+
+    async function logoutAdmin() {
+        await supabaseClient.auth.signOut();
+        document.getElementById("admin-panel").classList.add("hidden");
+        document.getElementById("login-box").classList.remove("hidden");
+    }
+
+    function showAdminPanel() {
+        document.getElementById("login-box").classList.add("hidden");
+        document.getElementById("admin-panel").classList.remove("hidden");
+        document.getElementById("login-error").innerText = "";
+    }
+
+    async function loadNews() {
+        const { data } = await supabaseClient.from('infos').select('text').eq('id', 1).single();
+        if (data && data.text) document.getElementById("class-news").innerText = data.text;
+    }
+
+    async function saveNews() {
+        const newText = document.getElementById("news-input").value;
+        const { error } = await supabaseClient.from('infos').upsert({ id: 1, text: newText });
+        if (error) alert("Fehler beim Speichern: " + error.message);
+        else {
+            document.getElementById("class-news").innerText = newText;
+            document.getElementById("news-input").value = "";
+            alert("Gespeichert! Alle in der Klasse sehen das jetzt.");
+        }
+    }
+</script>
+</body>
+</html>
