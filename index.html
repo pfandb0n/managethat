@@ -86,12 +86,24 @@
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im92anN5dmVyaWZuZGJ2cHNjZWJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4OTMxODUsImV4cCI6MjExMTQ2OTE4NX0.3O0ZtwkfQe4Vl5OklU_Wio9qgoXPEz6_80tXA5Cded0";
     let supabaseClient = null;
 
-    if (SUPABASE_URL.startsWith("http") && window.supabase) {
-        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-        loadNews();
-        checkSession();
+    function initSupabase() {
+        if (!window.supabase) {
+            alert("Fehler: Supabase-Skript konnte nicht geladen werden! (Adblocker oder Internet prüfen)");
+            return false;
+        }
+        if (!supabaseClient) {
+            supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        }
+        return true;
     }
 
+    // Beim Start der Seite direkt verbinden
+    window.addEventListener("DOMContentLoaded", () => {
+        if (initSupabase()) {
+            loadNews();
+            checkSession();
+        }
+    });
 
     // ==========================================
     // 3. COUNTDOWN LOGIK
@@ -158,7 +170,7 @@
     }
 
     async function loginAdmin() {
-        if (!supabaseClient) return alert("Bitte erst Supabase URL & Key im Code eintragen!");
+        if (!initSupabase()) return;
         const email = document.getElementById("admin-email").value;
         const password = document.getElementById("admin-pass").value;
 
