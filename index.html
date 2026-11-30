@@ -1,234 +1,650 @@
-<!DOCTYPE html>
-<html lang="de">
-<head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Klassen-Manager</title>
-    <!-- Supabase für sicheren Login & Datenbank -->
-    <script src="https://jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
-    <style>
-        :root { --bg: #0f172a; --card: #1e293b; --accent: #38bdf8; --text: #f8fafc; --muted: #94a3b8; }
-        body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
-        .container { max-width: 500px; width: 100%; display: flex; flex-direction: column; gap: 16px; }
-        .card { background: var(--card); padding: 20px; border-radius: 16px; box-shadow: 0 4px 15px rgba(0,0,0,0.3); }
-        h1, h2 { margin: 0 0 10px 0; font-size: 1.2rem; color: var(--muted); }
-        .big-timer { font-size: 2.8rem; font-weight: bold; color: var(--accent); font-variant-numeric: tabular-nums; }
-        .info-box { background: rgba(56, 189, 248, 0.1); border-left: 4px solid var(--accent); padding: 12px; border-radius: 8px; }
-        input, button { width: 100%; padding: 12px; margin-top: 8px; border-radius: 8px; border: none; font-size: 1rem; box-sizing: border-box; }
-        input { background: #0f172a; color: white; border: 1px solid #334155; }
-        button { background: var(--accent); color: #0f172a; font-weight: bold; cursor: pointer; }
-        button.secondary { background: #334155; color: white; }
-        .hidden { display: none; }
-    </style>
-</head>
+-- 1. Tabelle für alle App-Einstellungen, Stundenplan, Hausaufgaben & Termine
+create table if not exists app_data (
+  id int primary key,
+  config jsonb not null
+);
+
+alter table app_data enable row level security;
+
+create policy "Jeder darf App-Daten lesen"
+  on app_data for select to anon, authenticated using (true);
+
+create policy "Nur Admin darf App-Daten ändern"
+  on app_data for all to authenticated using (true) with check (true);
+
+-- 2. Tabelle für das Ex-Barometer (Live-Voting)
+create table if not exists ex_votes (
+  subject text primary key,
+  votes int not null default 0
+);
+
+alter table ex_votes enable row level security;
+
+create policy "Jeder darf Votes lesen"
+  on ex_votes for select to anon, authenticated using (true);
+
+create policy "Nur Admin darf Fächer anlegen/löschen"
+  on ex_votes for all to authenticated using (true) with check (true);
+
+-- 3. Sichere Funktion zum Abstimmen (verhindert Manipulation)
+create or replace function vote_ex(old_sub text, new_sub text)
+returns void language plpgsql security definer as $$
+begin
+  if old_sub is not null and old_sub <> '' then
+    update ex_votes set votes = greatest(0, votes - 1) where subject = old_sub;
+  end if;
+  if new_sub is not null and new_sub <> '' then
+    update ex_votes set votes = votes + 1 where subject = new_sub;
+  end if;
+end;
+$$;
 <body>
 
 <div class="container">
-    <!-- 1. LIVE COUNTDOWN -->
+    <header>
+        <div class="brand">
+            <h1 id="ui-title">Klassen-Manager</h1>
+            <p id="ui-subtitle">Live-Übersicht & Termine</p>
+        </div>
+        <div class="header-actions">
+            <button class="icon-btn" onclick="toggleTheme()" title="Hell/Dunkel">🌗</button>
+            <button class="icon-btn" id="lock-btn" onclick="handleLockClick()" title="Admin-Login">🔒</button>
+        </div>
+    </header>
+
+    <div id="ui-banner" class="banner info hidden"></div>
+
+    <div id="admin-panel" class="card admin-panel hidden">
+        <div class="card-title">
+            <span style="color: var(--accent);">🛠️ Admin-Steuerzentrale</span>
+            <button class="small secondary" onclick="logoutAdmin()">Ausloggen</button>
+        </div>
+
+        <div class="tabs">
+            <button class="tab-btn active" onclick="switchAdminTab('general', this)">🎨 Design & Banner</button>
+            <button class="tab-btn" onclick="switchAdminTab('schedule', this)">⏰ Stundenplan</button>
+            <button class="tab-btn" onclick="switchAdminTab('hw', this)">📝 Hausaufgaben</button>
+            <button class="tab-btn" onclick="switchAdminTab('exams', this)">📅 Schulaufgaben</button>
+            <button class="tab-btn" onclick="switchAdminTab('ex', this)">📊 Ex-Voting</button>
+            <button class="tab-btn" onclick="switchAdminTab('students', this)">🎲 Klassenliste</button>
+        </div>
+
+        <div id="tab-general" class="admin-tab">
+            <label>Klassenname / Titel:</label>
+            <input type="text" id="cfg-title">
+            <label>Untertitel:</label>
+            <input type="text" id="cfg-subtitle">
+            <label>Haupt-Akzentfarbe:</label>
+            <input type="color" id="cfg-color" style="height: 42px; padding: 4px;">
+            <label>Eilmeldungs-Banner Text (leer = aus):</label>
+            <input type="text" id="cfg-banner-text" placeholder="z.B. Heute 1. Stunde Entfall!">
+            <label>Banner-Farbe:</label>
+            <select id="cfg-banner-type">
+                <option value="info">Blau (Info)</option>
+                <option value="warn">Rot (Wichtig / Entfall)</option>
+                <option value="ok">Grün (Gute News)</option>
+            </select>
+            <button onclick="saveGeneralSettings()">Design & Banner speichern</button>
+        </div>
+
+        <div id="tab-schedule" class="admin-tab hidden">
+            <label>Wochentag bearbeiten:</label>
+            <select id="adm-day" onchange="renderAdminSchedule()">
+                <option value="1">Montag</option>
+                <option value="2">Dienstag</option>
+                <option value="3">Mittwoch</option>
+                <option value="4">Donnerstag</option>
+                <option value="5">Freitag</option>
+            </select>
+            <div id="adm-lesson-list" style="margin: 10px 0;"></div>
+            <hr style="border-color: var(--border);">
+            <strong>Neue Stunde hinzufügen:</strong>
+            <div class="row">
+                <input type="time" id="new-l-start" value="08:00">
+                <input type="time" id="new-l-end" value="08:45">
+            </div>
+            <input type="text" id="new-l-name" placeholder="Fach & Raum (z.B. Mathe - R204)">
+            <button onclick="addLesson()">+ Stunde hinzufügen</button>
+        </div>
+
+        <div id="tab-hw" class="admin-tab hidden">
+            <div id="adm-hw-list"></div>
+            <input type="text" id="new-hw-sub" placeholder="Fach (z.B. Englisch)">
+            <input type="text" id="new-hw-task" placeholder="Aufgabe (z.B. S. 34 Nr. 2)">
+            <input type="text" id="new-hw-due" placeholder="Bis wann? (z.B. Morgen / Donnerstag)">
+            <button onclick="addHomework()">+ Hausaufgabe eintragen</button>
+        </div>
+
+        <div id="tab-exams" class="admin-tab hidden">
+            <div id="adm-exam-list"></div>
+            <input type="text" id="new-ex-sub" placeholder="Fach (z.B. Mathe Schulaufgabe)">
+            <input type="date" id="new-ex-date">
+            <button onclick="addExam()">+ Termin eintragen</button>
+        </div>
+
+        <div id="tab-ex" class="admin-tab hidden">
+            <div class="row">
+                <input type="text" id="new-vote-sub" placeholder="Neues Fach für Voting...">
+                <button class="small" onclick="addVoteSubject()">+ Fach</button>
+            </div>
+            <div id="adm-vote-list" style="margin: 10px 0;"></div>
+            <button class="danger" onclick="resetAllVotes()">⚠️ Alle Stimmen auf 0 zurücksetzen</button>
+        </div>
+
+        <div id="tab-students" class="admin-tab hidden">
+            <label>Schülernamen (einer pro Zeile für Zufalls-Generator):</label>
+            <textarea id="cfg-students" rows="6" placeholder="Max&#10;Anna&#10;Lukas"></textarea>
+            <button onclick="saveStudents()">Klassenliste speichern</button>
+        </div>
+    </div>
+
     <div class="card">
-        <h2 id="status-label">Lade Zeit...</h2>
+        <div class="card-title">
+            <span id="status-label">Lade Zeit...</span>
+            <span id="today-name"></span>
+        </div>
         <div class="big-timer" id="countdown">--:--:--</div>
-        <p id="next-subject" style="margin: 8px 0 0 0; color: var(--muted);"></p>
+        <p id="next-subject" style="margin: 6px 0 0 0; color: var(--muted); font-size: 0.92rem;"></p>
+        <button class="secondary small" style="margin-top: 12px;" onclick="toggleScheduleView()">📅 Ganzen Tagesplan ein-/ausklappen</button>
+        <div id="today-schedule-list" class="lesson-list hidden"></div>
     </div>
 
-    <!-- 2. AKTUELLE KLASSEN-INFOS (aus Datenbank) -->
     <div class="card">
-        <h2>📢 Aktuelle Infos & Vertretung</h2>
-        <div class="info-box" id="class-news">Keine besonderen Infos für heute.</div>
+        <div class="card-title">
+            <span>📊 Ex-Barometer (Wo kommt als Nächstes eine?)</span>
+            <span id="total-votes" style="font-size: 0.8rem;">0 Stimmen</span>
+        </div>
+        <div id="vote-buttons" class="vote-grid"></div>
+        <div id="vote-bars"></div>
     </div>
 
-    <!-- 3. ADMIN BEREICH -->
     <div class="card">
-        <h2>🔒 Admin-Bereich</h2>
-        
-        <!-- Login-Formular -->
-        <div id="login-box">
-            <input type="email" id="admin-email" placeholder="Admin E-Mail">
-            <input type="password" id="admin-pass" placeholder="Passwort">
-            <button onclick="loginAdmin()">Einloggen</button>
-            <p id="login-error" style="color: #f87171; font-size: 0.9rem;"></p>
-        </div>
+        <div class="card-title"><span>📝 Hausaufgaben</span></div>
+        <div id="ui-hw-list">Keine Hausaufgaben eingetragen.</div>
+    </div>
 
-        <!-- Eingeloggtes Menü (erst sichtbar nach echtem Login) -->
-        <div id="admin-panel" class="hidden">
-            <p style="color: #4ade80; margin-top: 0;">✅ Sicher als Admin eingeloggt</p>
-            <input type="text" id="news-input" placeholder="Neue Info / Vertretung eintragen...">
-            <button onclick="saveNews()">Für alle speichern</button>
-            <button class="secondary" onclick="logoutAdmin()">Ausloggen</button>
+    <div class="card">
+        <div class="card-title"><span>📅 Nächste Schulaufgaben</span></div>
+        <div id="ui-exam-list">Aktuell keine Termine eingetragen.</div>
+    </div>
+
+    <div class="card">
+        <div class="card-title"><span>🎲 Klassen-Zufallsgenerator</span></div>
+        <div class="row">
+            <button class="secondary" onclick="pickRandomStudent()">🎯 Zufälligen Schüler ziehen</button>
+            <button class="secondary" onclick="makeRandomGroups()">👥 2er-Teams losen</button>
         </div>
+        <div id="random-result" style="margin-top: 10px; font-weight: bold; color: var(--accent);"></div>
     </div>
 </div>
 
+<div id="login-modal" class="modal-backdrop hidden" onclick="if(event.target===this) closeLoginModal()">
+    <div class="modal">
+        <h3 style="margin-top: 0;">🔒 Admin-Login</h3>
+        <input type="email" id="admin-email" placeholder="Admin E-Mail">
+        <input type="password" id="admin-pass" placeholder="Passwort">
+        <button onclick="loginAdmin()">Einloggen</button>
+        <button class="secondary" onclick="closeLoginModal()">Abbrechen</button>
+        <p id="login-error" style="color: #f87171; font-size: 0.85rem; margin-bottom: 0;"></p>
+    </div>
+</div>
 <script>
-    // ==========================================
-    // 1. EURE SCHULZEITEN (Hier anpassen!)
-    // ==========================================
-    // Tage: 1 = Montag, 2 = Dienstag, ..., 5 = Freitag
-    const schedule = {
-        1: [ // Montag
-            { start: "08:00", end: "08:45", name: "Mathe (Raum 204)" },
-            { start: "08:45", end: "09:30", name: "Deutsch (Raum 204)" },
-            // 09:30 - 09:50 ist automatisch Pause!
-            { start: "09:50", end: "10:35", name: "Englisch (Raum 102)" },
-            { start: "10:35", end: "11:20", name: "Biologie (Bio-Saal)" }
-        ],
-        2: [ // Dienstag
-            { start: "08:00", end: "09:30", name: "Sport (Turnhalle)" },
-            { start: "09:50", end: "11:20", name: "Geschichte (Raum 204)" }
-        ]
-        // Du kannst hier einfach 3 (Mittwoch), 4 (Donnerstag) und 5 (Freitag) ergänzen!
+    const SUPABASE_URL = "https://supabase.co";
+    const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im92anN5dmVyaWZuZGJ2cHNjZWJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4OTMxODUsImV4cCI6MjExMTQ2OTE4NX0.3O0ZtwkfQe4Vl5OklU_Wio9qgoXPEz6_80tXA5Cded0";
+    let sb = null;
+    let isAdmin = false;
+
+    let appConfig = {
+        title: "Klassen-Manager",
+        subtitle: "Live-Stundenplan, Hausaufgaben & Ex-Barometer",
+        accent: "#38bdf8",
+        bannerText: "",
+        bannerType: "info",
+        schedule: {
+            1: [
+                { start: "08:00", end: "08:45", name: "Mathe (R204)", status: "normal" },
+                { start: "08:45", end: "09:30", name: "Deutsch (R204)", status: "normal" },
+                { start: "09:50", end: "10:35", name: "Englisch (R102)", status: "normal" },
+                { start: "10:35", end: "11:20", name: "Biologie (Bio-Saal)", status: "normal" }
+            ],
+            2: [
+                { start: "08:00", end: "09:30", name: "Sport (Turnhalle)", status: "normal" },
+                { start: "09:50", end: "11:20", name: "Geschichte (R204)", status: "normal" }
+            ],
+            3: [], 4: [], 5: []
+        },
+        homework: [],
+        exams: [],
+        students: ["Max", "Anna", "Lukas", "Mia", "Jonas", "Lea"]
     };
 
-// 2. SUPABASE VERBINDUNG (Für sicheren Login)
-// ==========================================
-const SUPABASE_URL = "https://ovjsyverifndbvpscebr.supabase.co";
-const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im92anN5dmVyaWZuZGJ2cHNjZWJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4OTMxODUsImV4cCI6MjExMTQ2OTE4NX0.3O0ZtwkfQe4Vl5OklU_Wio9qgoXPEz6_80tXA5Cded0";
-let supabaseClient = null;
+    let voteData = [];
 
-function initSupabase() {
-  if (!window.supabase) {
-    alert("Fehler: Supabase-Skript konnte nicht geladen werden! (Adblocker oder Internet prüfen)");
-    return false;
-  }
-  if (!supabaseClient) {
-    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-  }
-  return true;
-}
+    window.addEventListener("DOMContentLoaded", () => {
+        if (localStorage.getItem("theme") === "light") document.body.classList.add("light");
+        
+        const s = document.createElement("script");
+        s.src = "https://unpkg.com" + "@supabase/supabase-js@2/dist/umd/supabase.js";
+        s.onload = initApp;
+        s.onerror = () => {
+            const f = document.createElement("script");
+            f.src = "https://jsdelivr.net" + "npm/@supabase/supabase-js@2/dist/umd/supabase.js";
+            f.onload = initApp;
+            document.head.appendChild(f);
+        };
+        document.head.appendChild(s);
+    });
 
-function startApp() {
-  if (initSupabase()) {
-    loadNews();
-    checkSession();
-  }
-}
+    async function initApp() {
+        sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        await loadAllData();
+        await checkSession();
+        setInterval(updateTimer, 1000);
+        updateTimer();
+    }
 
-window.addEventListener("DOMContentLoaded", () => {
-  if (window.supabase) {
-    startApp();
-  } else {
-    const script = document.createElement("script");
-    // 1. Versuch über unpkg (wird von Safari meist nicht blockiert)
-    script.src = "https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js";
-    script.onload = startApp;
-    
-    // 2. Falls unpkg doch blockiert wird, jsdelivr als Ersatz testen
-    script.onerror = () => {
-      const fallback = document.createElement("script");
-      fallback.src = "https://jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js";
-      fallback.onload = startApp;
-      fallback.onerror = () => alert("Fehler: Supabase-Skript konnte nicht geladen werden! (Safari Tracking-Schutz blockiert externe CDNs)");
-      document.head.appendChild(fallback);
-    };
-    
-    document.head.appendChild(script);
-  }
-});
+    async function loadAllData() {
+        const { data } = await sb.from("app_data").select("config").eq("id", 1).single();
+        if (data && data.config) {
+            appConfig = { ...appConfig, ...data.config };
+        }
+        await loadVotes();
+        renderAll();
+    }
 
+    async function saveConfigToDB() {
+        const { error } = await sb.from("app_data").upsert({ id: 1, config: appConfig });
+        if (error) alert("Fehler beim Speichern: " + error.message);
+        else renderAll();
+    }
 
-    // ==========================================
-    // 3. COUNTDOWN LOGIK
-    // ==========================================
-    function timeToSeconds(timeStr) {
-        const [h, m] = timeStr.split(":").map(Number);
+    async function loadVotes() {
+        const { data } = await sb.from("ex_votes").select("*").order("votes", { ascending: false });
+        if (data) voteData = data;
+    }
+
+    function renderAll() {
+        document.getElementById("ui-title").innerText = appConfig.title;
+        document.title = appConfig.title;
+        document.getElementById("ui-subtitle").innerText = appConfig.subtitle;
+        document.documentElement.style.setProperty("--accent", appConfig.accent);
+
+        const bannerEl = document.getElementById("ui-banner");
+        if (appConfig.bannerText && appConfig.bannerText.trim() !== "") {
+            bannerEl.innerText = "📢 " + appConfig.bannerText;
+            bannerEl.className = "banner " + (appConfig.bannerType || "info");
+        } else {
+            bannerEl.className = "banner hidden";
+        }
+
+        document.getElementById("cfg-title").value = appConfig.title;
+        document.getElementById("cfg-subtitle").value = appConfig.subtitle;
+        document.getElementById("cfg-color").value = appConfig.accent;
+        document.getElementById("cfg-banner-text").value = appConfig.bannerText || "";
+        document.getElementById("cfg-banner-type").value = appConfig.bannerType || "info";
+        document.getElementById("cfg-students").value = (appConfig.students || []).join("\n");
+
+        renderScheduleList();
+        renderVotes();
+        renderHomework();
+        renderExams();
+        if (isAdmin) renderAdminLists();
+    }
+    function timeToSec(t) {
+        const [h, m] = t.split(":").map(Number);
         return h * 3600 + m * 60;
     }
 
-    function formatSeconds(sec) {
-        const h = Math.floor(sec / 3600).toString().padStart(2, '0');
-        const m = Math.floor((sec % 3600) / 60).toString().padStart(2, '0');
-        const s = (sec % 60).toString().padStart(2, '0');
+    function fmtSec(sec) {
+        const h = Math.floor(sec / 3600).toString().padStart(2, "0");
+        const m = Math.floor((sec % 3600) / 60).toString().padStart(2, "0");
+        const s = (sec % 60).toString().padStart(2, "0");
         return `${h}:${m}:${s}`;
     }
 
     function updateTimer() {
         const now = new Date();
-        const day = now.getDay(); // 0 = So, 1 = Mo ...
-        const currentSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
-        const todayLessons = schedule[day] || [];
+        const day = now.getDay();
+        const days = ["Sonntag", "Montag", "Dienstag", "Mittwoch", "Donnerstag", "Freitag", "Samstag"];
+        document.getElementById("today-name").innerText = days[day];
+
+        const curSec = now.getHours() * 3600 + now.getMinutes() * 60 + now.getSeconds();
+        const lessons = (appConfig.schedule[day] || []).filter(l => l.status !== "cancelled");
 
         const statusEl = document.getElementById("status-label");
         const timerEl = document.getElementById("countdown");
         const nextEl = document.getElementById("next-subject");
 
-        for (let i = 0; i < todayLessons.length; i++) {
-            const lesson = todayLessons[i];
-            const startSec = timeToSeconds(lesson.start);
-            const endSec = timeToSeconds(lesson.end);
+        for (let i = 0; i < lessons.length; i++) {
+            const l = lessons[i];
+            const sSec = timeToSec(l.start);
+            const eSec = timeToSec(l.end);
 
-            // Fall A: Vor der Stunde (Morgens oder gerade Pause!)
-            if (currentSec < startSec) {
+            if (curSec < sSec) {
                 statusEl.innerText = i === 0 ? "⏳ Bis Schulbeginn" : "☕ PAUSE! Nächste Stunde in:";
-                timerEl.innerText = formatSeconds(startSec - currentSec);
-                nextEl.innerText = "Danach: " + lesson.name;
+                timerEl.innerText = fmtSec(sSec - curSec);
+                nextEl.innerText = "Danach: " + l.name;
                 return;
             }
-            // Fall B: Gerade im Unterricht
-            if (currentSec >= startSec && currentSec < endSec) {
-                const isLast = i === todayLessons.length - 1;
+            if (curSec >= sSec && curSec < eSec) {
+                const isLast = i === lessons.length - 1;
                 statusEl.innerText = isLast ? "🏁 Bis Schulschluss" : "📚 Bis zur Pause";
-                timerEl.innerText = formatSeconds(endSec - currentSec);
-                nextEl.innerText = "Aktuell: " + lesson.name + (isLast ? "" : " | Danach: " + todayLessons[i+1].name);
+                timerEl.innerText = fmtSec(eSec - curSec);
+                nextEl.innerText = "Aktuell: " + l.name + (isLast ? "" : " | Danach: " + lessons[i + 1].name);
                 return;
             }
         }
-
-        // Fall C: Wochenende oder schon aus
         statusEl.innerText = "🎉 Feierabend / Wochenende!";
         timerEl.innerText = "00:00:00";
         nextEl.innerText = "Kein Unterricht mehr heute.";
     }
 
-    setInterval(updateTimer, 1000);
-    updateTimer();
+    function renderScheduleList() {
+        const now = new Date();
+        const day = now.getDay();
+        const curSec = now.getHours() * 3600 + now.getMinutes() * 60;
+        const lessons = appConfig.schedule[day] || [];
+        const box = document.getElementById("today-schedule-list");
 
-    // ==========================================
-    // 4. ADMIN LOGIN & DATENBANK FUNKTIONEN
-    // ==========================================
+        if (lessons.length === 0) {
+            box.innerHTML = "<div class='lesson-item'>Heute kein Unterricht eingetragen.</div>";
+            return;
+        }
+        box.innerHTML = lessons.map(l => {
+            const active = curSec >= timeToSec(l.start) && curSec < timeToSec(l.end) && l.status !== "cancelled";
+            const cancelled = l.status === "cancelled";
+            const badge = cancelled ? "<span class='badge red'>Entfall</span>" : (l.status === "sub" ? "<span class='badge'>Vertretung</span>" : "");
+            return `<div class="lesson-item ${active ? 'active' : ''} ${cancelled ? 'cancelled' : ''}">
+                <span><strong>${l.start}–${l.end}</strong> ${l.name}</span>
+                ${badge}
+            </div>`;
+        }).join("");
+    }
+
+    function toggleScheduleView() {
+        document.getElementById("today-schedule-list").classList.toggle("hidden");
+    }
+
+    function renderVotes() {
+        const myVote = localStorage.getItem("my_ex_vote") || "";
+        const total = voteData.reduce((sum, item) => sum + item.votes, 0);
+        document.getElementById("total-votes").innerText = `${total} Stimme${total === 1 ? "" : "n"}`;
+
+        const btnBox = document.getElementById("vote-buttons");
+        const barBox = document.getElementById("vote-bars");
+
+        if (voteData.length === 0) {
+            btnBox.innerHTML = "<span style='color:var(--muted); font-size:0.9rem;'>Admin hat noch keine Fächer angelegt.</span>";
+            barBox.innerHTML = "";
+            return;
+        }
+
+        btnBox.innerHTML = voteData.map(v => `
+            <button class="vote-chip ${myVote === v.subject ? 'selected' : ''}" onclick="castVote('${v.subject}')">
+                ${myVote === v.subject ? '✅ ' : ''}${v.subject}
+            </button>
+        `).join("");
+
+        barBox.innerHTML = voteData.map(v => {
+            const pct = total > 0 ? Math.round((v.votes / total) * 100) : 0;
+            return `<div class="bar-row">
+                <div class="bar-label"><span>${v.subject}</span><span>${pct}% (${v.votes})</span></div>
+                <div class="bar-track"><div class="bar-fill" style="width: ${pct}%"></div></div>
+            </div>`;
+        }).join("");
+    }
+
+    async function castVote(subject) {
+        const oldVote = localStorage.getItem("my_ex_vote") || "";
+        if (oldVote === subject) return;
+
+        localStorage.setItem("my_ex_vote", subject);
+        await sb.rpc("vote_ex", { old_sub: oldVote, new_sub: subject });
+        await loadVotes();
+        renderVotes();
+    }
+
+    function renderHomework() {
+        const box = document.getElementById("ui-hw-list");
+        const doneList = JSON.parse(localStorage.getItem("done_hw") || "[]");
+        if (!appConfig.homework || appConfig.homework.length === 0) {
+            box.innerHTML = "<span style='color:var(--muted); font-size:0.9rem;'>Aktuell keine Hausaufgaben 🎉</span>";
+            return;
+        }
+        box.innerHTML = appConfig.homework.map((hw) => {
+            const isDone = doneList.includes(hw.id);
+            return `<div class="list-item">
+                <div class="row">
+                    <input type="checkbox" class="hw-check" ${isDone ? 'checked' : ''} onchange="toggleHwDone('${hw.id}')">
+                    <div class="${isDone ? 'hw-done' : ''}">
+                        <strong>${hw.sub}:</strong> ${hw.task}
+                        <div style="font-size:0.8rem; color:var(--muted);">Bis: ${hw.due}</div>
+                    </div>
+                </div>
+            </div>`;
+        }).join("");
+    }
+
+    function toggleHwDone(id) {
+        let doneList = JSON.parse(localStorage.getItem("done_hw") || "[]");
+        if (doneList.includes(id)) doneList = doneList.filter(x => x !== id);
+        else doneList.push(id);
+        localStorage.setItem("done_hw", JSON.stringify(doneList));
+        renderHomework();
+    }
+
+    function renderExams() {
+        const box = document.getElementById("ui-exam-list");
+        if (!appConfig.exams || appConfig.exams.length === 0) {
+            box.innerHTML = "<span style='color:var(--muted); font-size:0.9rem;'>Keine Schulaufgaben eingetragen.</span>";
+            return;
+        }
+        const today = new Date(); today.setHours(0,0,0,0);
+        const sorted = [...appConfig.exams].sort((a,b) => new Date(a.date) - new Date(b.date));
+
+        box.innerHTML = sorted.map(ex => {
+            const d = new Date(ex.date);
+            const diffDays = Math.ceil((d - today) / (1000 * 60 * 60 * 24));
+            const label = diffDays < 0 ? "Vorbei" : (diffDays === 0 ? "HEUTE!" : `in ${diffDays} Tag${diffDays === 1 ? '' : 'en'}`);
+            return `<div class="list-item">
+                <div><strong>${ex.sub}</strong><div style="font-size:0.8rem; color:var(--muted);">${d.toLocaleDateString('de-DE')}</div></div>
+                <span class="exam-days">${label}</span>
+            </div>`;
+        }).join("");
+    }
+
+    function pickRandomStudent() {
+        const list = (appConfig.students || []).filter(s => s.trim() !== "");
+        if (list.length === 0) return alert("Admin muss erst Namen in der Klassenliste eintragen!");
+        const winner = list[Math.floor(Math.random() * list.length)];
+        document.getElementById("random-result").innerText = "🎯 Ausgewählt: " + winner;
+    }
+
+    function makeRandomGroups() {
+        const list = [...(appConfig.students || []).filter(s => s.trim() !== "")];
+        if (list.length < 2) return alert("Zu wenige Namen in der Klassenliste!");
+        list.sort(() => Math.random() - 0.5);
+        let teams = [];
+        for (let i = 0; i < list.length; i += 2) {
+            teams.push(list[i + 1] ? `${list[i]} & ${list[i + 1]}` : `${list[i]} (3er-Team)`);
+        }
+        document.getElementById("random-result").innerHTML = "👥 Teams:<br>" + teams.join(" | ");
+    }
+    function handleLockClick() {
+        if (isAdmin) {
+            document.getElementById("admin-panel").classList.toggle("hidden");
+        } else {
+            document.getElementById("login-modal").classList.remove("hidden");
+        }
+    }
+
+    function closeLoginModal() {
+        document.getElementById("login-modal").classList.add("hidden");
+    }
+
     async function checkSession() {
-        const { data: { session } } = await supabaseClient.auth.getSession();
-        if (session) showAdminPanel();
+        const { data: { session } } = await sb.auth.getSession();
+        if (session) activateAdminMode();
     }
 
     async function loginAdmin() {
-        if (!initSupabase()) return;
         const email = document.getElementById("admin-email").value;
         const password = document.getElementById("admin-pass").value;
-
-        const { error } = await supabaseClient.auth.signInWithPassword({ email, password });
+        const { error } = await sb.auth.signInWithPassword({ email, password });
         if (error) {
-            document.getElementById("login-error").innerText = "Falscher Login: " + error.message;
+            document.getElementById("login-error").innerText = "Login fehlgeschlagen: " + error.message;
         } else {
-            showAdminPanel();
+            closeLoginModal();
+            activateAdminMode();
         }
     }
 
     async function logoutAdmin() {
-        await supabaseClient.auth.signOut();
+        await sb.auth.signOut();
+        isAdmin = false;
+        document.getElementById("lock-btn").innerText = "🔒";
         document.getElementById("admin-panel").classList.add("hidden");
-        document.getElementById("login-box").classList.remove("hidden");
     }
 
-    function showAdminPanel() {
-        document.getElementById("login-box").classList.add("hidden");
+    function activateAdminMode() {
+        isAdmin = true;
+        document.getElementById("lock-btn").innerText = "🔓";
         document.getElementById("admin-panel").classList.remove("hidden");
-        document.getElementById("login-error").innerText = "";
+        renderAdminLists();
     }
 
-    async function loadNews() {
-        const { data } = await supabaseClient.from('infos').select('text').eq('id', 1).single();
-        if (data && data.text) document.getElementById("class-news").innerText = data.text;
+    function switchAdminTab(tabId, btn) {
+        document.querySelectorAll(".admin-tab").forEach(el => el.classList.add("hidden"));
+        document.querySelectorAll(".tab-btn").forEach(el => el.classList.remove("active"));
+        document.getElementById("tab-" + tabId).classList.remove("hidden");
+        btn.classList.add("active");
     }
 
-    async function saveNews() {
-        const newText = document.getElementById("news-input").value;
-        const { error } = await supabaseClient.from('infos').upsert({ id: 1, text: newText });
-        if (error) alert("Fehler beim Speichern: " + error.message);
-        else {
-            document.getElementById("class-news").innerText = newText;
-            document.getElementById("news-input").value = "";
-            alert("Gespeichert! Alle in der Klasse sehen das jetzt.");
+    function renderAdminLists() {
+        renderAdminSchedule();
+        document.getElementById("adm-hw-list").innerHTML = (appConfig.homework || []).map((h, i) => `
+            <div class="list-item"><span>${h.sub}: ${h.task}</span><button class="small danger" onclick="deleteHw(${i})">🗑️</button></div>
+        `).join("");
+        document.getElementById("adm-exam-list").innerHTML = (appConfig.exams || []).map((e, i) => `
+            <div class="list-item"><span>${e.sub} (${e.date})</span><button class="small danger" onclick="deleteExam(${i})">🗑️</button></div>
+        `).join("");
+        document.getElementById("adm-vote-list").innerHTML = voteData.map(v => `
+            <div class="list-item"><span>${v.subject} (${v.votes} Votes)</span><button class="small danger" onclick="deleteVoteSubject('${v.subject}')">🗑️</button></div>
+        `).join("");
+    }
+
+    function saveGeneralSettings() {
+        appConfig.title = document.getElementById("cfg-title").value;
+        appConfig.subtitle = document.getElementById("cfg-subtitle").value;
+        appConfig.accent = document.getElementById("cfg-color").value;
+        appConfig.bannerText = document.getElementById("cfg-banner-text").value;
+        appConfig.bannerType = document.getElementById("cfg-banner-type").value;
+        saveConfigToDB();
+    }
+
+    function renderAdminSchedule() {
+        const day = document.getElementById("adm-day").value;
+        const list = appConfig.schedule[day] || [];
+        document.getElementById("adm-lesson-list").innerHTML = list.map((l, i) => `
+            <div class="list-item">
+                <span>${l.start}-${l.end} <strong>${l.name}</strong></span>
+                <div class="row">
+                    <select style="width:auto; padding:4px; margin:0;" onchange="changeLessonStatus(${day}, ${i}, this.value)">
+                        <option value="normal" ${l.status==='normal'?'selected':''}>Normal</option>
+                        <option value="sub" ${l.status==='sub'?'selected':''}>Vertretung</option>
+                        <option value="cancelled" ${l.status==='cancelled'?'selected':''}>Entfall</option>
+                    </select>
+                    <button class="small danger" onclick="deleteLesson(${day}, ${i})">🗑️</button>
+                </div>
+            </div>
+        `).join("");
+    }
+
+    function addLesson() {
+        const day = document.getElementById("adm-day").value;
+        const start = document.getElementById("new-l-start").value;
+        const end = document.getElementById("new-l-end").value;
+        const name = document.getElementById("new-l-name").value;
+        if (!name) return;
+        if (!appConfig.schedule[day]) appConfig.schedule[day] = [];
+        appConfig.schedule[day].push({ start, end, name, status: "normal" });
+        appConfig.schedule[day].sort((a,b) => a.start.localeCompare(b.start));
+        document.getElementById("new-l-name").value = "";
+        saveConfigToDB();
+    }
+
+    function changeLessonStatus(day, idx, status) {
+        appConfig.schedule[day][idx].status = status;
+        saveConfigToDB();
+    }
+
+    function deleteLesson(day, idx) {
+        appConfig.schedule[day].splice(idx, 1);
+        saveConfigToDB();
+    }
+
+    function addHomework() {
+        const sub = document.getElementById("new-hw-sub").value;
+        const task = document.getElementById("new-hw-task").value;
+        const due = document.getElementById("new-hw-due").value || "Nächste Stunde";
+        if (!sub || !task) return;
+        appConfig.homework.push({ id: Date.now().toString(), sub, task, due });
+        document.getElementById("new-hw-sub").value = "";
+        document.getElementById("new-hw-task").value = "";
+        saveConfigToDB();
+    }
+
+    function deleteHw(idx) {
+        appConfig.homework.splice(idx, 1);
+        saveConfigToDB();
+    }
+
+    function addExam() {
+        const sub = document.getElementById("new-ex-sub").value;
+        const date = document.getElementById("new-ex-date").value;
+        if (!sub || !date) return;
+        appConfig.exams.push({ sub, date });
+        document.getElementById("new-ex-sub").value = "";
+        saveConfigToDB();
+    }
+
+    function deleteExam(idx) {
+        appConfig.exams.splice(idx, 1);
+        saveConfigToDB();
+    }
+
+    async function addVoteSubject() {
+        const sub = document.getElementById("new-vote-sub").value.trim();
+        if (!sub) return;
+        await sb.from("ex_votes").upsert({ subject: sub, votes: 0 });
+        document.getElementById("new-vote-sub").value = "";
+        await loadVotes();
+        renderAll();
+    }
+
+    async function deleteVoteSubject(sub) {
+        await sb.from("ex_votes").delete().eq("subject", sub);
+        await loadVotes();
+        renderAll();
+    }
+
+    async function resetAllVotes() {
+        if (!confirm("Wirklich alle Stimmen auf 0 setzen?")) return;
+        for (const v of voteData) {
+            await sb.from("ex_votes").update({ votes: 0 }).eq("subject", v.subject);
         }
+        await loadVotes();
+        renderAll();
+    }
+
+    function saveStudents() {
+        appConfig.students = document.getElementById("cfg-students").value.split("\n").map(s => s.trim()).filter(Boolean);
+        saveConfigToDB();
+    }
+
+    function toggleTheme() {
+        document.body.classList.toggle("light");
+        localStorage.setItem("theme", document.body.classList.contains("light") ? "light" : "dark");
     }
 </script>
 </body>
