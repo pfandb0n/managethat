@@ -79,53 +79,42 @@
         // Du kannst hier einfach 3 (Mittwoch), 4 (Donnerstag) und 5 (Freitag) ergänzen!
     };
 
-<!DOCTYPE html>
-<html lang="de">
-<head>
-  <meta charset="UTF-8">
-  <title>Meine Seite</title>
-  
-  <!-- 1. WICHTIG: Zuerst das offizielle Supabase-Skript laden -->
-  <script src="https://jsdelivr.net"></script>
-</head>
-<body>
+// 2. SUPABASE VERBINDUNG (Für sicheren Login)
+// ==========================================
+const SUPABASE_URL = "https://supabase.co";
+const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im92anN5dmVyaWZuZGJ2cHNjZWJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4OTMxODUsImV4cCI6MjExMTQ2OTE4NX0.3O0ZtwkfQe4Vl5OklU_Wio9qgoXPEz6_80tXA5Cded0";
+let supabaseClient = null;
 
-  <!-- Hier kommt dein normaler HTML-Inhalt hin -->
+function initSupabase() {
+  if (!window.supabase) {
+    alert("Fehler: Supabase-Skript konnte nicht geladen werden! (Adblocker oder Internet prüfen)");
+    return false;
+  }
+  if (!supabaseClient) {
+    supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+  }
+  return true;
+}
 
-  <!-- 2. Danach dein eigener JavaScript-Code -->
-  <script>
-    // 2. SUPABASE VERBINDUNG (Für sicheren Login)
-    // ==========================================
-    const SUPABASE_URL = "https://supabase.co";
-    const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im92anN5dmVyaWZuZGJ2cHNjZWJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4OTMxODUsImV4cCI6MjExMTQ2OTE4NX0.3O0ZtwkfQe4Vl5OklU_Wio9qgoXPEz6_80tXA5Cded0";
-    let supabaseClient = null;
+function startApp() {
+  if (initSupabase()) {
+    loadNews();
+    checkSession();
+  }
+}
 
-    function initSupabase() {
-      if (!window.supabase) {
-        alert("Fehler: Supabase-Skript konnte nicht geladen werden! (Adblocker oder Internet prüfen)");
-        return false;
-      }
-      if (!supabaseClient) {
-        supabaseClient = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
-      }
-      return true;
-    }
-
-    // Beim Start der Seite direkt verbinden
-    window.addEventListener("DOMContentLoaded", () => {
-      if (initSupabase()) {
-        loadNews();
-        checkSession();
-      }
-    });
-
-    // Platzhalter-Funktionen (falls du sie schon woanders hast, diese beiden einfach löschen)
-    function loadNews() { console.log("Supabase verbunden! Lade News..."); }
-    function checkSession() { console.log("Prüfe Login-Session..."); }
-  </script>
-
-</body>
-</html>
+// Beim Start der Seite prüfen, ob Supabase schon da ist, sonst automatisch nachladen
+window.addEventListener("DOMContentLoaded", () => {
+  if (window.supabase) {
+    startApp();
+  } else {
+    const script = document.createElement("script");
+    script.src = "https://jsdelivr.net";
+    script.onload = startApp;
+    script.onerror = () => alert("Fehler: Supabase-Skript konnte nicht geladen werden! (Adblocker oder Internet prüfen)");
+    document.head.appendChild(script);
+  }
+});
 
     // ==========================================
     // 3. COUNTDOWN LOGIK
