@@ -6,45 +6,30 @@
     <title>Klassen-Manager</title>
     <style>
         :root {
-            --bg: #0f172a;
-            --card: #1e293b;
-            --card-soft: #0f172a;
-            --accent: #38bdf8;
-            --text: #f8fafc;
-            --muted: #94a3b8;
-            --border: #334155;
-            --danger: #ef4444;
-            --success: #22c55e;
+            --bg: #0f172a; --card: #1e293b; --card-soft: #0f172a;
+            --accent: #38bdf8; --text: #f8fafc; --muted: #94a3b8;
+            --border: #334155; --danger: #ef4444; --success: #22c55e;
         }
         body.light {
-            --bg: #f1f5f9;
-            --card: #ffffff;
-            --card-soft: #e2e8f0;
-            --text: #0f172a;
-            --muted: #475569;
-            --border: #cbd5e1;
+            --bg: #f1f5f9; --card: #ffffff; --card-soft: #e2e8f0;
+            --text: #0f172a; --muted: #475569; --border: #cbd5e1;
         }
         * { box-sizing: border-box; }
         body {
             font-family: system-ui, -apple-system, sans-serif;
-            background: var(--bg);
-            color: var(--text);
-            margin: 0;
-            padding: 16px;
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            transition: background 0.2s, color 0.2s;
+            background: var(--bg); color: var(--text); margin: 0; padding: 16px;
+            display: flex; flex-direction: column; align-items: center; min-height: 100vh;
         }
         .container { max-width: 620px; width: 100%; display: flex; flex-direction: column; gap: 16px; }
+        .login-screen { max-width: 400px; width: 100%; margin: auto; }
         header { display: flex; justify-content: space-between; align-items: center; padding: 4px 2px; }
         .brand h1 { margin: 0; font-size: 1.4rem; color: var(--text); }
         .brand p { margin: 2px 0 0 0; font-size: 0.85rem; color: var(--muted); }
         .header-actions { display: flex; gap: 8px; }
         .icon-btn {
             background: var(--card); color: var(--text); border: 1px solid var(--border);
-            border-radius: 10px; width: 38px; height: 38px; display: flex; align-items: center;
-            justify-content: center; cursor: pointer; font-size: 1.1rem; padding: 0; margin: 0;
+            border-radius: 10px; height: 38px; padding: 0 12px; display: flex; align-items: center;
+            justify-content: center; cursor: pointer; font-size: 0.95rem; margin: 0; width: auto;
         }
         .banner { padding: 12px 16px; border-radius: 12px; font-weight: 600; display: flex; align-items: center; gap: 10px; }
         .banner.info { background: rgba(56, 189, 248, 0.15); border: 1px solid var(--accent); color: var(--accent); }
@@ -76,8 +61,6 @@
         button.danger { background: var(--danger); color: white; }
         button.small { width: auto; padding: 6px 10px; font-size: 0.8rem; margin: 0; }
         .row { display: flex; gap: 8px; align-items: center; }
-        .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.7); display: flex; align-items: center; justify-content: center; padding: 16px; z-index: 100; }
-        .modal { background: var(--card); padding: 22px; border-radius: 16px; max-width: 380px; width: 100%; border: 1px solid var(--border); }
         .admin-panel { border: 2px solid var(--accent); }
         .tabs { display: flex; gap: 6px; overflow-x: auto; padding-bottom: 8px; margin-bottom: 12px; }
         .tab-btn { width: auto; margin: 0; padding: 7px 12px; font-size: 0.85rem; background: var(--card-soft); color: var(--text); border: 1px solid var(--border); white-space: nowrap; }
@@ -87,7 +70,18 @@
 </head>
 <body>
 
-<div class="container">
+<div id="auth-screen" class="login-screen">
+    <div class="card">
+        <h2 style="margin-top: 0;">🔒 Klassen-Login</h2>
+        <p style="color: var(--muted); font-size: 0.9rem;">Bitte melde dich mit deinem Klassen- oder Admin-Zugang an, um das Dashboard zu sehen.</p>
+        <input type="email" id="login-email" placeholder="E-Mail-Adresse">
+        <input type="password" id="login-pass" placeholder="Passwort" onkeydown="if(event.key==='Enter') handleLogin()">
+        <button onclick="handleLogin()">Anmelden</button>
+        <p id="login-error" style="color: #f87171; font-size: 0.85rem; margin-bottom: 0;"></p>
+    </div>
+</div>
+
+<div id="app-screen" class="container hidden">
     <header>
         <div class="brand">
             <h1 id="ui-title">Klassen-Manager</h1>
@@ -95,7 +89,8 @@
         </div>
         <div class="header-actions">
             <button class="icon-btn" onclick="toggleTheme()" title="Hell/Dunkel">🌗</button>
-            <button class="icon-btn" id="lock-btn" onclick="handleLockClick()" title="Admin-Login">🔒</button>
+            <button class="icon-btn hidden" id="admin-toggle-btn" onclick="toggleAdminPanel()" title="Admin-Panel">🛠️ Admin</button>
+            <button class="icon-btn" onclick="handleLogout()" title="Abmelden">🚪</button>
         </div>
     </header>
 
@@ -104,7 +99,7 @@
     <div id="admin-panel" class="card admin-panel hidden">
         <div class="card-title">
             <span style="color: var(--accent);">🛠️ Admin-Steuerzentrale</span>
-            <button class="small secondary" onclick="logoutAdmin()">Ausloggen</button>
+            <button class="small secondary" onclick="toggleAdminPanel()">Schließen</button>
         </div>
 
         <div class="tabs">
@@ -179,7 +174,7 @@
         </div>
 
         <div id="tab-students" class="admin-tab hidden">
-            <label>Schülernamen (einer pro Zeile für Zufalls-Generator):</label>
+            <label>Schülernamen (nur für eingeloggte Klasse sichtbar):</label>
             <textarea id="cfg-students" rows="6" placeholder="Max&#10;Anna&#10;Lukas"></textarea>
             <button onclick="saveStudents()">Klassenliste speichern</button>
         </div>
@@ -224,22 +219,12 @@
         <div id="random-result" style="margin-top: 10px; font-weight: bold; color: var(--accent);"></div>
     </div>
 </div>
-
-<div id="login-modal" class="modal-backdrop hidden" onclick="if(event.target===this) closeLoginModal()">
-    <div class="modal">
-        <h3 style="margin-top: 0;">🔒 Admin-Login</h3>
-        <input type="email" id="admin-email" placeholder="Admin E-Mail">
-        <input type="password" id="admin-pass" placeholder="Passwort">
-        <button onclick="loginAdmin()">Einloggen</button>
-        <button class="secondary" onclick="closeLoginModal()">Abbrechen</button>
-        <p id="login-error" style="color: #f87171; font-size: 0.85rem; margin-bottom: 0;"></p>
-    </div>
-</div>
 <script>
     const SUPABASE_URL = "https://ovjsyverifndbvpscebr.supabase.co";
     const SUPABASE_KEY = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im92anN5dmVyaWZuZGJ2cHNjZWJyIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTU4OTMxODUsImV4cCI6MjExMTQ2OTE4NX0.3O0ZtwkfQe4Vl5OklU_Wio9qgoXPEz6_80tXA5Cded0";
     let sb = null;
     let isAdmin = false;
+    let timerStarted = false;
 
     let appConfig = {
         title: "Klassen-Manager",
@@ -250,19 +235,13 @@
         schedule: {
             1: [
                 { start: "08:00", end: "08:45", name: "Mathe (R204)", status: "normal" },
-                { start: "08:45", end: "09:30", name: "Deutsch (R204)", status: "normal" },
-                { start: "09:50", end: "10:35", name: "Englisch (R102)", status: "normal" },
-                { start: "10:35", end: "11:20", name: "Biologie (Bio-Saal)", status: "normal" }
+                { start: "08:45", end: "09:30", name: "Deutsch (R204)", status: "normal" }
             ],
-            2: [
-                { start: "08:00", end: "09:30", name: "Sport (Turnhalle)", status: "normal" },
-                { start: "09:50", end: "11:20", name: "Geschichte (R204)", status: "normal" }
-            ],
-            3: [], 4: [], 5: []
+            2: [], 3: [], 4: [], 5: []
         },
         homework: [],
         exams: [],
-        students: ["Max", "Anna", "Lukas", "Mia", "Jonas", "Lea"]
+        students: []
     };
 
     let voteData = [];
@@ -272,22 +251,72 @@
         
         const s = document.createElement("script");
         s.src = "https://unpkg.com/" + "@supabase/supabase-js@2/dist/umd/supabase.js";
-        s.onload = initApp;
+        s.onload = initSupabase;
         s.onerror = () => {
             const f = document.createElement("script");
             f.src = "https://jsdelivr.net/" + "npm/@supabase/supabase-js@2/dist/umd/supabase.js";
-            f.onload = initApp;
+            f.onload = initSupabase;
             document.head.appendChild(f);
         };
         document.head.appendChild(s);
     });
 
-    async function initApp() {
+    async function initSupabase() {
         sb = window.supabase.createClient(SUPABASE_URL, SUPABASE_KEY);
+        const { data: { session } } = await sb.auth.getSession();
+        if (session) {
+            await unlockDashboard(session.user);
+        }
+    }
+
+    async function handleLogin() {
+        const errEl = document.getElementById("login-error");
+        errEl.innerText = "Prüfe Zugang...";
+        if (!sb) { errEl.innerText = "Verbindungsfehler (Supabase-Skript fehlt)."; return; }
+
+        const email = document.getElementById("login-email").value.trim();
+        const password = document.getElementById("login-pass").value;
+
+        const { data, error } = await sb.auth.signInWithPassword({ email, password });
+        if (error) {
+            errEl.innerText = "Anmeldung fehlgeschlagen: " + error.message;
+        } else if (data.user) {
+            errEl.innerText = "";
+            await unlockDashboard(data.user);
+        }
+    }
+
+    async function handleLogout() {
+        await sb.auth.signOut();
+        isAdmin = false;
+        document.getElementById("app-screen").classList.add("hidden");
+        document.getElementById("admin-panel").classList.add("hidden");
+        document.getElementById("admin-toggle-btn").classList.add("hidden");
+        document.getElementById("auth-screen").classList.remove("hidden");
+    }
+
+    async function unlockDashboard(user) {
+        // Prüfen, ob User in der Tabelle user_roles als 'admin' steht
+        const { data: roleRow } = await sb.from("user_roles").select("role").eq("user_id", user.id).single();
+        isAdmin = (roleRow && roleRow.role === "admin");
+
+        document.getElementById("auth-screen").classList.add("hidden");
+        document.getElementById("app-screen").classList.remove("hidden");
+
+        if (isAdmin) {
+            document.getElementById("admin-toggle-btn").classList.remove("hidden");
+            document.getElementById("admin-panel").classList.remove("hidden");
+        } else {
+            document.getElementById("admin-toggle-btn").classList.add("hidden");
+            document.getElementById("admin-panel").classList.add("hidden");
+        }
+
         await loadAllData();
-        await checkSession();
-        setInterval(updateTimer, 1000);
-        updateTimer();
+        if (!timerStarted) {
+            timerStarted = true;
+            setInterval(updateTimer, 1000);
+            updateTimer();
+        }
     }
 
     async function loadAllData() {
@@ -301,7 +330,7 @@
 
     async function saveConfigToDB() {
         const { error } = await sb.from("app_data").upsert({ id: 1, config: appConfig });
-        if (error) alert("Fehler beim Speichern: " + error.message);
+        if (error) alert("Keine Berechtigung oder Fehler: " + error.message);
         else renderAll();
     }
 
@@ -324,18 +353,20 @@
             bannerEl.className = "banner hidden";
         }
 
-        document.getElementById("cfg-title").value = appConfig.title;
-        document.getElementById("cfg-subtitle").value = appConfig.subtitle;
-        document.getElementById("cfg-color").value = appConfig.accent;
-        document.getElementById("cfg-banner-text").value = appConfig.bannerText || "";
-        document.getElementById("cfg-banner-type").value = appConfig.bannerType || "info";
-        document.getElementById("cfg-students").value = (appConfig.students || []).join("\n");
+        if (isAdmin) {
+            document.getElementById("cfg-title").value = appConfig.title;
+            document.getElementById("cfg-subtitle").value = appConfig.subtitle;
+            document.getElementById("cfg-color").value = appConfig.accent;
+            document.getElementById("cfg-banner-text").value = appConfig.bannerText || "";
+            document.getElementById("cfg-banner-type").value = appConfig.bannerType || "info";
+            document.getElementById("cfg-students").value = (appConfig.students || []).join("\n");
+            renderAdminLists();
+        }
 
         renderScheduleList();
         renderVotes();
         renderHomework();
         renderExams();
-        if (isAdmin) renderAdminLists();
     }
     function timeToSec(t) {
         const [h, m] = t.split(":").map(Number);
@@ -517,47 +548,9 @@
         }
         document.getElementById("random-result").innerHTML = "👥 Teams:<br>" + teams.join(" | ");
     }
-    function handleLockClick() {
-        if (isAdmin) {
-            document.getElementById("admin-panel").classList.toggle("hidden");
-        } else {
-            document.getElementById("login-modal").classList.remove("hidden");
-        }
-    }
-
-    function closeLoginModal() {
-        document.getElementById("login-modal").classList.add("hidden");
-    }
-
-    async function checkSession() {
-        const { data: { session } } = await sb.auth.getSession();
-        if (session) activateAdminMode();
-    }
-
-    async function loginAdmin() {
-        const email = document.getElementById("admin-email").value;
-        const password = document.getElementById("admin-pass").value;
-        const { error } = await sb.auth.signInWithPassword({ email, password });
-        if (error) {
-            document.getElementById("login-error").innerText = "Login fehlgeschlagen: " + error.message;
-        } else {
-            closeLoginModal();
-            activateAdminMode();
-        }
-    }
-
-    async function logoutAdmin() {
-        await sb.auth.signOut();
-        isAdmin = false;
-        document.getElementById("lock-btn").innerText = "🔒";
-        document.getElementById("admin-panel").classList.add("hidden");
-    }
-
-    function activateAdminMode() {
-        isAdmin = true;
-        document.getElementById("lock-btn").innerText = "🔓";
-        document.getElementById("admin-panel").classList.remove("hidden");
-        renderAdminLists();
+    function toggleAdminPanel() {
+        if (!isAdmin) return;
+        document.getElementById("admin-panel").classList.toggle("hidden");
     }
 
     function switchAdminTab(tabId, btn) {
