@@ -5,7 +5,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>Klassen-Manager</title>
     <!-- Supabase für sicheren Login & Datenbank -->
-    <script src="https://jsdelivr.net"></script>
+    <script src="https://jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js"></script>
     <style>
         :root { --bg: #0f172a; --card: #1e293b; --accent: #38bdf8; --text: #f8fafc; --muted: #94a3b8; }
         body { font-family: system-ui, sans-serif; background: var(--bg); color: var(--text); margin: 0; padding: 20px; display: flex; flex-direction: column; align-items: center; }
@@ -109,13 +109,13 @@ window.addEventListener("DOMContentLoaded", () => {
   } else {
     const script = document.createElement("script");
     // 1. Versuch über unpkg (wird von Safari meist nicht blockiert)
-    script.src = "https://unpkg.com";
+    script.src = "https://unpkg.com/@supabase/supabase-js@2/dist/umd/supabase.js";
     script.onload = startApp;
     
     // 2. Falls unpkg doch blockiert wird, jsdelivr als Ersatz testen
     script.onerror = () => {
       const fallback = document.createElement("script");
-      fallback.src = "https://jsdelivr.net";
+      fallback.src = "https://jsdelivr.net/npm/@supabase/supabase-js@2/dist/umd/supabase.js";
       fallback.onload = startApp;
       fallback.onerror = () => alert("Fehler: Supabase-Skript konnte nicht geladen werden! (Safari Tracking-Schutz blockiert externe CDNs)");
       document.head.appendChild(fallback);
