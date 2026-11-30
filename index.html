@@ -103,18 +103,28 @@ function startApp() {
   }
 }
 
-// Beim Start der Seite prüfen, ob Supabase schon da ist, sonst automatisch nachladen
 window.addEventListener("DOMContentLoaded", () => {
   if (window.supabase) {
     startApp();
   } else {
     const script = document.createElement("script");
-    script.src = "https://jsdelivr.net";
+    // 1. Versuch über unpkg (wird von Safari meist nicht blockiert)
+    script.src = "https://unpkg.com";
     script.onload = startApp;
-    script.onerror = () => alert("Fehler: Supabase-Skript konnte nicht geladen werden! (Adblocker oder Internet prüfen)");
+    
+    // 2. Falls unpkg doch blockiert wird, jsdelivr als Ersatz testen
+    script.onerror = () => {
+      const fallback = document.createElement("script");
+      fallback.src = "https://jsdelivr.net";
+      fallback.onload = startApp;
+      fallback.onerror = () => alert("Fehler: Supabase-Skript konnte nicht geladen werden! (Safari Tracking-Schutz blockiert externe CDNs)");
+      document.head.appendChild(fallback);
+    };
+    
     document.head.appendChild(script);
   }
 });
+
 
     // ==========================================
     // 3. COUNTDOWN LOGIK
